@@ -1,0 +1,302 @@
+name: Build Various Quest Tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: Create release
+        required: false
+        type: boolean
+        default: false
+      version:
+        description: Version (X.Y.Z or vX.Y.Z)
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  VCPKG_DEFAULT_TRIPLET: x64-windows-static-md
+  VCPKG_FEATURE_FLAGS: manifests,binarycaching
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-binary-cache
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+
+jobs:
+  build-windows:
+    name: Windows / MSVC 2026
+    runs-on: windows-2025-vs2026
+
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check out VxT Tag Deck
+        uses: actions/checkout@v6
+        with:
+          repository: RumCoy/VxT-Tag-Deck
+          ref: main
+          path: build/vxt-tag-deck
+          token: ${{ secrets.VXT_TAG_DECK_TOKEN }}
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: release
+        shell: pwsh
+        env:
+          CREATE_RELEASE: ${{ inputs.create_release }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          $createRelease = $env:CREATE_RELEASE -eq 'true'
+          $version = $env:VERSION_INPUT.Trim()
+
+          if (!$createRelease) {
+            "version=" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Version required when create_release=true"
+          }
+          if (!$version.StartsWith('v')) {
+            $version = "v$version"
+          }
+          if ($version -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Version must be X.Y.Z or vX.Y.Z"
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Check out dependencies
+        shell: pwsh
+        run: |
+          git submodule update --init --depth 1 --jobs 2 lib/commonlibsse-ng lib/skse-menu-framework
+          if ($LASTEXITCODE -ne 0) { throw "Submodule initialization failed" }
+
+          # CommonLib auto-fetches its verified CI prebuilt only from an exact release tag.
+          git -C lib/commonlibsse-ng fetch --force --tags --depth 1 origin
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch CommonLib release tags" }
+
+          $tag = (git -C lib/commonlibsse-ng describe --tags --exact-match HEAD 2>$null | Out-String).Trim()
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw "CommonLib submodule is not pinned to an exact release tag"
+          }
+          "CommonLib release: $tag"
+
+      - name: Get dependency versions
+        id: dependency-versions
+        shell: pwsh
+        run: |
+          $commonLib = (git rev-parse HEAD:lib/commonlibsse-ng).Trim()
+          $manifest = Get-Content -Raw -LiteralPath vcpkg.json | ConvertFrom-Json
+          $vcpkg = $manifest.'builtin-baseline'
+
+          if ($commonLib -notmatch '^[0-9a-fA-F]{40}$') { throw "Invalid CommonLib commit" }
+          if ($vcpkg -notmatch '^[0-9a-fA-F]{40}$') { throw "Invalid vcpkg baseline" }
+
+          "commonlibsse=$($commonLib.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "vcpkg=$($vcpkg.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Cache vcpkg tool
+        id: vcpkg-tool-cache
+        uses: actions/cache@v6
+        with:
+          path: vcpkg
+          key: vcpkg-tool-${{ runner.os }}-${{ steps.dependency-versions.outputs.vcpkg }}
+
+      - name: Check out vcpkg
+        if: steps.vcpkg-tool-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.dependency-versions.outputs.vcpkg }}
+          path: vcpkg
+          persist-credentials: false
+
+      - name: Bootstrap vcpkg
+        if: steps.vcpkg-tool-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v6
+        with:
+          path: vcpkg-binary-cache
+          key: vcpkg-binary-${{ runner.os }}-${{ steps.dependency-versions.outputs.vcpkg }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/x64-windows-static-md.cmake') }}
+
+      - name: Cache CommonLibSSE prebuilt
+        uses: actions/cache@v6
+        with:
+          path: build/release/lib/commonlibsse-ng/.prebuilt
+          key: commonlibsse-prebuilt-v3-${{ runner.os }}-${{ steps.dependency-versions.outputs.commonlibsse }}
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure and build
+        shell: pwsh
+        env:
+          VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+          VQT_OUTPUT_DIAGNOSTICS: "OFF"
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Out-String).Trim()
+          if (!$vs) { throw "Visual Studio not found" }
+
+          Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll") -Force
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
+
+          $args = @(
+            '-S', '.',
+            '-B', 'build/release',
+            '-G', 'Ninja',
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake",
+            '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
+            '-DCOMMONLIB_PREBUILT=ON',
+            '-DVQT_PRECOMPILE_HEADERS=OFF',
+            '-DVQT_OUTPUT_DIAGNOSTICS=OFF',
+            "-DVXT_TAG_DECK_SOURCE_DIR=$env:GITHUB_WORKSPACE\build\vxt-tag-deck"
+          )
+          if (![string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
+            $cmakeVersion = $env:RELEASE_VERSION.Substring(1)
+            $args += "-DVXT_RELEASE_VERSION=$cmakeVersion"
+          }
+
+          & cmake @args 2>&1 | Tee-Object -FilePath build/release/configure.log
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+
+          $configureLog = Get-Content -Raw -LiteralPath build/release/configure.log
+          if ($configureLog -notmatch 'CommonLibSSE: linking prebuilt binary from') {
+            throw "CommonLib prebuilt was not selected"
+          }
+
+          cmake --build build/release --parallel
+          if ($LASTEXITCODE -ne 0) {
+            sccache --show-stats
+            throw "Build failed"
+          }
+          sccache --show-stats
+
+      - name: Stage and validate package
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          Remove-Item package -Recurse -Force -ErrorAction SilentlyContinue
+          cmake --install build/release --config Release --prefix package/Data
+          if ($LASTEXITCODE -ne 0) { throw "CMake install failed" }
+
+          $dll = "package/Data/SKSE/Plugins/VariousQuestTags.dll"
+          $config = "package/Data/SKSE/Plugins/VariousQuestTags_UserConfig.toml"
+          $legacy = "package/Data/SKSE/Plugins/VariousQuestTags_UserConfig.ini"
+          $deck = "package/Data/SKSE/Plugins/TagDeck.toml"
+          $legal = "package/Data/Docs/VxT/Various Quest Tags/LICENSES_AND_SOURCE.txt"
+
+          if (!(Test-Path -LiteralPath $dll)) { throw "Missing DLL: $dll" }
+          if (!(Test-Path -LiteralPath $config)) { throw "Missing UserConfig TOML: $config" }
+          if (Test-Path -LiteralPath $legacy) { throw "Legacy UserConfig INI packaged: $legacy" }
+          if (Test-Path -LiteralPath $deck) { throw "Loose TagDeck.toml packaged: $deck" }
+          if (!(Test-Path -LiteralPath $legal)) { throw "Missing legal bundle: $legal" }
+
+          $cache = Get-Content -Raw -LiteralPath build/release/CMakeCache.txt
+          if ($cache -notmatch '(?m)^VQT_OUTPUT_DIAGNOSTICS:BOOL=OFF$') {
+            throw "VQT_OUTPUT_DIAGNOSTICS must be OFF in release builds"
+          }
+          if (![string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
+            $expectedVersion = $env:RELEASE_VERSION.Substring(1)
+            if ($cache -notmatch "(?m)^VXT_RELEASE_VERSION:STRING=$([regex]::Escape($expectedVersion))$") {
+              throw "CMake release version does not match requested release: $expectedVersion"
+            }
+          }
+
+          if ((Get-Item -LiteralPath $legal).Length -le 0) { throw "Empty legal bundle: $legal" }
+
+      - name: Upload package
+        uses: actions/upload-artifact@v6
+        with:
+          name: Various-Quest-Tags
+          path: package/Data
+          if-no-files-found: error
+
+      - name: Create release archive
+        if: inputs.create_release
+        id: archive
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $zip = "Various-Quest-Tags-$env:VERSION.zip"
+          Compress-Archive -Path package/Data/* -DestinationPath $zip -CompressionLevel Optimal
+          "path=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Create GitHub release
+        if: inputs.create_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+          ARCHIVE: ${{ steps.archive.outputs.path }}
+        run: |
+          $deckShaPath = "build/release/VxTTagDeck/TagDeck.sha"
+          if (!(Test-Path -LiteralPath $deckShaPath)) {
+            throw "Missing Tag Deck commit SHA: $deckShaPath"
+          }
+          $deckSha = (Get-Content -Raw -LiteralPath $deckShaPath).Trim().ToLowerInvariant()
+          if ($deckSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Invalid Tag Deck commit SHA: $deckSha"
+          }
+          $shortDeckSha = $deckSha.Substring(0, 7)
+          $deckUrl = "https://github.com/RumCoy/VxT-Tag-Deck/commit/$deckSha"
+          $notes = "### Build`n`nVxT Tag Deck commit: [$shortDeckSha]($deckUrl)"
+
+          $sourceSha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $sourceSha -notmatch '^[0-9a-f]{40}$') {
+            throw "Could not resolve the built source commit"
+          }
+
+          $tagRef = "refs/tags/$env:VERSION"
+          $repoApi = "repos/$env:GITHUB_REPOSITORY"
+          $tagRefsJson = gh api "$repoApi/git/matching-refs/tags/$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect release tag $env:VERSION" }
+          $tag = $tagRefsJson | ConvertFrom-Json | Where-Object { $_.ref -ceq $tagRef }
+          if ($tag) {
+            $object = $tag.object
+            while ($object.type -eq 'tag') {
+              $tagJson = gh api "$repoApi/git/tags/$($object.sha)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not resolve release tag $env:VERSION" }
+              $object = ($tagJson | ConvertFrom-Json).object
+            }
+            if ($object.type -ne 'commit' -or $object.sha -ne $sourceSha) {
+              throw "Release tag $env:VERSION does not reference the built source commit $sourceSha"
+            }
+          } else {
+            gh api --method POST "$repoApi/git/refs" -f "ref=$tagRef" -f "sha=$sourceSha" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not create release tag $env:VERSION at $sourceSha" }
+          }
+
+          gh release create $env:VERSION $env:ARCHIVE `
+            --verify-tag `
+            --title "Various Quest Tags $env:VERSION" `
+            --generate-notes `
+            --notes $notes
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Various-Quest-Tags-failure
+          path: |
+            build/release/configure.log
+            build/release/CMakeCache.txt
+            build/release/vcpkg-manifest-install.log
+          if-no-files-found: ignore

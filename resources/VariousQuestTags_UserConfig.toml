@@ -1,0 +1,17 @@
+SchemaVersion = 1
+
+[General]
+# User-defined settings are cached and inherited across updates (you do not need to copy or "make a mod" with this file).
+# Replace "INHERIT" (including quotation marks).
+# Most settings use true or false; values other than true/false require quotation marks. For example:
+# Enabled = false
+# TagWrapperStyle = "Brackets"
+Enabled = "INHERIT"                    #  Controls whether any tags show at all. Default: Enabled = true
+PluginNameFallbackEnabled = "INHERIT"  #  When true, automatically generates missing tags based on plugin filename. Default: PluginNameFallbackEnabled = false
+ImmersiveMode = "INHERIT"              #  Hides plugin tags when their tag name appears anywhere in the quest title, rather than only when already present as a tag. Default: ImmersiveMode = false
+OfficialContentTagsEnabled = "INHERIT" #  Allows tags for Official (vanilla/CC) content. Default: OfficialContentTagsEnabled = false
+TagWrapperStyle = "INHERIT"            #  Tag wrappers (include the quotation marks): "Brackets", "Parentheses", or "Braces". Default: TagWrapperStyle = "Parentheses"
+TagPosition = "INHERIT"                #  Tag position (include the quotation marks): "Start" or "End". Default: TagPosition = "End"
+
+
+# Plugin tags and per-plugin rules, please place in dynamic VxT_TagDeck_*.toml files (replacing * with any name you want).

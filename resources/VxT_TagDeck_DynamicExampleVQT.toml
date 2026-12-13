@@ -1,0 +1,41 @@
+SchemaVersion = 1
+
+# A single VxT_TagDeck_*.toml file works across the entire VxT mod-suite (please replace * with any name you want).
+# All lines/fields are optional. Plugin sections only override the lines/settings you include.
+# VDT, VQT, and VNT use ShortTag first, with LongTag as fallback. VBT uses LongTag first, with ShortTag as fallback.
+#
+# FormID "0x" is necessary. Otherwise, simply use anything reasonable and it'll work—just slap on a 0x to the start, as needed.
+# FormIDs 0xFE044801, 0x044801, 0x44801, and 0x801 are all equivalent, for light plugins.
+# FormIDs 0x00000D6B, 0x000D6B, 0x00D6B, and 0xD6B are all equivalent.
+
+[Plugin."ExampleModThatIHopeIsntReal1.esp"]
+ShortTag = ["1stTag", "2ndTag"]
+LongTag = ["First Tag", "Second Tag"]
+RequiresPluginNameFallback = true          # Can likely ignore this. Set true to only show the curated tag when related PluginNameFallbackEnabled (UserConfig setting) is enabled.
+VDT.RequiresPluginNameFallback = false     # Override.
+
+VBT.Tag = ["V*T.Tag takes precedence", "replacing ShortTag/LongTag"]
+VBT.TagEnabled = false                      # Set false to disable plugin tags for this plugin.
+VBT.SkillTagsEnabled = false                # Set false to disable skill tags for this plugin.
+VBT.IncludeForms = [0xD6B, 0x00000E6C]      # Tags ONLY the specified FormIDs.
+VBT.ExcludeForms = [0x000A0C, 0xD5A]        # Excludes these FormIDs.
+
+# An empty array "clears" built-in tag/formlist values.
+VDT.Tag = ["Tag Example"]
+VDT.TagEnabled = false
+VDT.IncludeForms = []
+VDT.ExcludeForms = []
+
+VQT.Tag = []
+VQT.TagEnabled = false
+VQT.IncludeForms = []
+VQT.ExcludeForms = []
+
+VNT.Tag = []
+VNT.TagEnabled = false
+VNT.IncludeForms = []
+VNT.ExcludeForms = []
+
+[Plugin."UseThisShortenedExamplePlease.esp"]
+ShortTag = ["TAGX"]
+LongTag = ["TAGX"]
