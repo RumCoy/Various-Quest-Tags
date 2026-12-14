@@ -5,7 +5,11 @@
   "dependencies": [
     "directxtk",
     "rapidcsv",
-    "spdlog",
+    {
+      "name": "spdlog",
+      "default-features": false,
+      "features": ["wchar"]
+    },
     "tomlplusplus"
   ]
 }

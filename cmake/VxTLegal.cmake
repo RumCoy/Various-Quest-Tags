@@ -32,6 +32,7 @@ function(vxt_install_legal_bundle)
         "${vxt_product_heading}\n"
         "LICENSES AND SOURCE INFORMATION\n\n"
         "Source: ${VXT_SOURCE_URL}\n"
+        "commonlib-shared (GPL-3.0): https://github.com/libxse/commonlib-shared/tree/def5f6c93db28d20307d8e55a62118fc1c4f0b6c\n"
     )
 
     vxt_append_legal_section("${vxt_legal_file}" "${VXT_PRODUCT_NAME} license notice" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
@@ -49,7 +50,7 @@ function(vxt_install_legal_bundle)
     vxt_append_legal_section("${vxt_legal_file}" "DialogueHistory MIT license" "${CMAKE_CURRENT_SOURCE_DIR}/lib/skse-menu-framework/Third Party/DialogueHistory-MIT.LICENSE.md")
     vxt_append_legal_section("${vxt_legal_file}" "Mod Function Menu MIT license" "${CMAKE_CURRENT_SOURCE_DIR}/lib/skse-menu-framework/Third Party/Mod Function Menu-MIT.LICENSE.md")
 
-    foreach(vxt_package IN ITEMS directxmath directxtk fmt rapidcsv spdlog tomlplusplus)
+    foreach(vxt_package IN ITEMS directxmath directxtk rapidcsv spdlog tomlplusplus)
         vxt_append_legal_section(
             "${vxt_legal_file}"
             "${vxt_package} license notices"
