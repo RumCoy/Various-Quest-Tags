@@ -208,13 +208,13 @@ jobs:
           if (Test-Path -LiteralPath $deck) { throw "Loose TagDeck.toml packaged: $deck" }
           if (!(Test-Path -LiteralPath $legal)) { throw "Missing legal bundle: $legal" }
 
-          $cache = Get-Content -Raw -LiteralPath build/release/CMakeCache.txt
-          if ($cache -notmatch '(?m)^VQT_OUTPUT_DIAGNOSTICS:BOOL=OFF$') {
+          $cache = @(Get-Content -LiteralPath build/release/CMakeCache.txt)
+          if ($cache -cnotcontains 'VQT_OUTPUT_DIAGNOSTICS:BOOL=OFF') {
             throw "VQT_OUTPUT_DIAGNOSTICS must be OFF in release builds"
           }
           if (![string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
             $expectedVersion = $env:RELEASE_VERSION.Substring(1)
-            if ($cache -notmatch "(?m)^VXT_RELEASE_VERSION:STRING=$([regex]::Escape($expectedVersion))$") {
+            if ($cache -cnotcontains "VXT_RELEASE_VERSION:STRING=$expectedVersion") {
               throw "CMake release version does not match requested release: $expectedVersion"
             }
           }
